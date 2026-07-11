@@ -63,6 +63,12 @@ cd mcp-media-toolkit
 uv sync
 ```
 
+抠图功能是可选依赖，因为它使用的机器学习依赖明显大于核心服务：
+
+```bash
+uv sync --extra background-removal
+```
+
 **2.（可选）获取免费 Pexels API Key** — 访问 https://www.pexels.com/api/ → 注册 → 复制 Key
 
 **3. 配置 MCP**
@@ -229,7 +235,7 @@ create_collage(image_paths=["a.png", "b.png", "c.png"], columns=3, spacing=20)
 |---|---|---|
 | `PEXELS_API_KEY is required` | 素材搜索缺少 API Key | 在 [pexels.com/api](https://www.pexels.com/api/) 免费获取并设置 `PEXELS_API_KEY` |
 | `Image not found: /path/to/file` | 文件路径不存在 | 检查文件路径是否正确，文件是否存在 |
-| `rembg is not installed` | 缺少依赖 | 运行 `uv sync` 安装所有依赖 |
+| `rembg is not installed` | 缺少可选依赖 | 运行 `uv sync --extra background-removal` |
 
 ### 抠图相关
 

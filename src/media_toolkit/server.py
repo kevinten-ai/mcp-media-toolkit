@@ -268,7 +268,12 @@ async def _tool_remove_background(arguments: dict) -> list[types.TextContent | t
     except FileNotFoundError as e:
         return [types.TextContent(type="text", text=str(e))]
     except ImportError:
-        return [types.TextContent(type="text", text="rembg is not installed. Run: pip install rembg")]
+        return [
+            types.TextContent(
+                type="text",
+                text="rembg is not installed. Run: uv sync --extra background-removal",
+            )
+        ]
     except Exception as e:
         return [types.TextContent(type="text", text=f"Error removing background: {e}")]
 

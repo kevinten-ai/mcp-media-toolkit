@@ -63,6 +63,12 @@ cd mcp-media-toolkit
 uv sync
 ```
 
+Background removal is optional because its ML dependencies are much larger than the core server:
+
+```bash
+uv sync --extra background-removal
+```
+
 **2. (Optional) Get a free Pexels API key** — visit https://www.pexels.com/api/ → sign up → copy your key
 
 **3. Configure MCP**
@@ -229,7 +235,7 @@ Images are saved with timestamps: `rembg_20260331_143022.png`, `resize_20260331_
 |---|---|---|
 | `PEXELS_API_KEY is required` | Missing API key for stock search | Get a free key at [pexels.com/api](https://www.pexels.com/api/) and set `PEXELS_API_KEY` |
 | `Image not found: /path/to/file` | File doesn't exist at given path | Check the file path is correct and the file exists |
-| `rembg is not installed` | Dependency missing | Run `uv sync` to install all dependencies |
+| `rembg is not installed` | Optional dependency missing | Run `uv sync --extra background-removal` |
 
 ### Background Removal
 
