@@ -4,16 +4,16 @@ version = "1.0.0"
 description = "MCP server for image processing — background removal, stock media search, resize, format conversion, collage creation. All free & local."
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.28.1",
-    "mcp>=1.1.2",
+    "mcp>=1.23.0,<2",
     "Pillow>=10.0.0",
 ]
 
 [project.optional-dependencies]
 background-removal = [
-    "rembg>=2.0.50",
+    "rembg>=2.0.75",
     "numba>=0.61.0",
 ]
 
