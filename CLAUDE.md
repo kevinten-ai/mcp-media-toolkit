@@ -15,6 +15,9 @@ MCP server for local image processing — background removal, stock media search
 - All tools save output to `IMAGE_OUTPUT_DIR` (default: `./output`) with timestamped filenames
 - rembg model (~170MB) downloads automatically on first use — no manual setup needed
 - `output_path` is optional on every tool — auto-generated if omitted
+- Custom outputs never overwrite inputs or existing files and must use the format's matching extension
+- Resource bounds: resize dimensions up to 8192px; collages up to 50 images, 20 columns, and 512px spacing
+- Collage canvases are capped at 40 million pixels; inline MCP previews are omitted above 5 MiB while saved files remain available
 - SVG→PNG conversion uses cairosvg if available, otherwise returns an error with install instructions
 - Pexels search requires `PEXELS_API_KEY` env var (free tier, no cost)
 

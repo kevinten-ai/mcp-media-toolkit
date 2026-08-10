@@ -212,6 +212,15 @@ create_collage(image_paths=["a.png", "b.png", "c.png"], columns=3, spacing=20)
 
 Images are automatically resized to fit uniform cells within the grid.
 
+### Safety limits
+
+- Resize width and height must be between 1 and 8192 pixels.
+- A collage accepts 1–50 images, 1–20 columns, and 0–512 pixels of spacing.
+- Pexels searches return 1–80 results.
+- Collage canvases are limited to 40 million pixels.
+- Inline MCP image previews are limited to 5 MiB; larger results remain available at the returned file path.
+- A custom `output_path` must use the target format's extension, must differ from every input path, and must not already exist. Tools never overwrite source images or existing outputs.
+
 ## Environment Variables
 
 | Variable | Required | Default | Description |
@@ -225,7 +234,7 @@ Images are automatically resized to fit uniform cells within the grid.
 --env IMAGE_OUTPUT_DIR=/absolute/path/to/your/images
 ```
 
-Images are saved with timestamps: `rembg_20260331_143022.png`, `resize_20260331_143055.jpg`, etc.
+Images are saved with microsecond timestamps: `rembg_20260331_143022_123456.png`, `resize_20260331_143055_123456.jpg`, etc.
 
 ## Troubleshooting
 

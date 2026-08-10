@@ -19,6 +19,13 @@ IMAGE_OUTPUT_DIR = os.getenv("IMAGE_OUTPUT_DIR", os.path.join(os.getcwd(), "outp
 # Pexels API key (free at https://www.pexels.com/api/)
 PEXELS_API_KEY = os.getenv("PEXELS_API_KEY", "")
 
+MAX_IMAGE_DIMENSION = 8192
+MAX_COLLAGE_IMAGES = 50
+MAX_COLLAGE_COLUMNS = 20
+MAX_COLLAGE_SPACING = 512
+MAX_COLLAGE_PIXELS = 40_000_000
+MAX_INLINE_IMAGE_BYTES = 5 * 1024 * 1024
+
 # ── Server ───────────────────────────────────────────────────────────────────
 server = Server("media-toolkit")
 
@@ -32,16 +39,60 @@ def _get_output_dir() -> Path:
 
 def _timestamp() -> str:
     """Generate a timestamp string for filenames."""
-    return datetime.now().strftime("%Y%m%d_%H%M%S")
+    return datetime.now().strftime("%Y%m%d_%H%M%S_%f")
 
 
-def _resolve_output_path(output_path: str | None, tool_name: str, ext: str) -> Path:
+def _resolve_output_path(
+    output_path: str | None,
+    tool_name: str,
+    ext: str,
+    input_paths: list[str] | None = None,
+) -> Path:
     """Resolve the output path: use provided path or generate a timestamped one."""
     if output_path:
-        p = Path(output_path)
+        p = Path(output_path).expanduser()
+        actual_ext = p.suffix.lower().lstrip(".")
+        expected_exts = {ext.lower()}
+        if ext.lower() in {"jpg", "jpeg"}:
+            expected_exts = {"jpg", "jpeg"}
+        if actual_ext not in expected_exts:
+            expected_label = ".jpg or .jpeg" if len(expected_exts) > 1 else f".{ext.lower()}"
+            raise ValueError(f"output_path must use {expected_label} extension")
+
+        resolved_output = p.resolve(strict=False)
+        for input_path in input_paths or []:
+            resolved_input = Path(input_path).expanduser().resolve(strict=False)
+            if resolved_output == resolved_input:
+                raise ValueError(f"Refusing to overwrite input file: {input_path}")
+        if p.exists():
+            raise FileExistsError(f"Refusing to overwrite existing file: {p}")
+
         p.parent.mkdir(parents=True, exist_ok=True)
         return p
     return _get_output_dir() / f"{tool_name}_{_timestamp()}.{ext}"
+
+
+def _is_bounded_integer(value: Any, minimum: int, maximum: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and minimum <= value <= maximum
+
+
+def _inline_image_content(
+    data: bytes,
+    mime_type: str,
+) -> types.ImageContent | types.TextContent:
+    if len(data) > MAX_INLINE_IMAGE_BYTES:
+        return types.TextContent(
+            type="text",
+            text=(
+                "Inline preview omitted because the encoded image exceeds "
+                f"{MAX_INLINE_IMAGE_BYTES // (1024 * 1024)} MiB. Use the saved file path above."
+            ),
+        )
+    return types.ImageContent(
+        type="image",
+        data=base64.b64encode(data).decode(),
+        mimeType=mime_type,
+    )
 
 
 def _load_image(image_path: str) -> Image.Image:
@@ -102,6 +153,8 @@ async def handle_list_tools() -> list[types.Tool]:
                     "count": {
                         "type": "integer",
                         "description": "Number of results to return (default: 5, max: 80)",
+                        "minimum": 1,
+                        "maximum": 80,
                         "default": 5,
                     },
                     "orientation": {
@@ -131,10 +184,14 @@ async def handle_list_tools() -> list[types.Tool]:
                     "width": {
                         "type": "integer",
                         "description": "Target width in pixels",
+                        "minimum": 1,
+                        "maximum": MAX_IMAGE_DIMENSION,
                     },
                     "height": {
                         "type": "integer",
                         "description": "Target height in pixels",
+                        "minimum": 1,
+                        "maximum": MAX_IMAGE_DIMENSION,
                     },
                     "mode": {
                         "type": "string",
@@ -191,15 +248,21 @@ async def handle_list_tools() -> list[types.Tool]:
                         "type": "array",
                         "items": {"type": "string"},
                         "description": "List of image file paths to include in the collage",
+                        "minItems": 1,
+                        "maxItems": MAX_COLLAGE_IMAGES,
                     },
                     "columns": {
                         "type": "integer",
                         "description": "Number of columns in the grid (default: 2)",
+                        "minimum": 1,
+                        "maximum": MAX_COLLAGE_COLUMNS,
                         "default": 2,
                     },
                     "spacing": {
                         "type": "integer",
                         "description": "Spacing between images in pixels (default: 10)",
+                        "minimum": 0,
+                        "maximum": MAX_COLLAGE_SPACING,
                         "default": 10,
                     },
                     "output_path": {
@@ -246,6 +309,12 @@ async def _tool_remove_background(arguments: dict) -> list[types.TextContent | t
     output_path = arguments.get("output_path")
 
     try:
+        save_path = _resolve_output_path(
+            output_path,
+            "rembg",
+            "png",
+            input_paths=[image_path],
+        )
         from rembg import remove as rembg_remove
 
         img = _load_image(image_path)
@@ -253,17 +322,15 @@ async def _tool_remove_background(arguments: dict) -> list[types.TextContent | t
         loop = asyncio.get_event_loop()
         result_img = await loop.run_in_executor(None, rembg_remove, img)
 
-        save_path = _resolve_output_path(output_path, "rembg", "png")
         result_img.save(str(save_path), "PNG")
 
         # Encode for inline display
         buf = BytesIO()
         result_img.save(buf, format="PNG")
-        img_b64 = base64.b64encode(buf.getvalue()).decode()
 
         return [
             types.TextContent(type="text", text=f"Background removed. Saved: {save_path}"),
-            types.ImageContent(type="image", data=img_b64, mimeType="image/png"),
+            _inline_image_content(buf.getvalue(), "image/png"),
         ]
     except FileNotFoundError as e:
         return [types.TextContent(type="text", text=str(e))]
@@ -290,8 +357,15 @@ async def _tool_search_stock_media(arguments: dict) -> list[types.TextContent]:
             text="PEXELS_API_KEY is required. Get a free key at https://www.pexels.com/api/",
         )]
 
-    count = min(arguments.get("count", 5), 80)
+    count = arguments.get("count", 5)
+    if not _is_bounded_integer(count, 1, 80):
+        return [types.TextContent(type="text", text="count must be an integer between 1 and 80")]
     orientation = arguments.get("orientation")
+    if orientation is not None and orientation not in {"landscape", "portrait", "square"}:
+        return [types.TextContent(
+            type="text",
+            text="orientation must be landscape, portrait, or square",
+        )]
 
     params: dict[str, Any] = {
         "query": query,
@@ -360,15 +434,26 @@ async def _tool_resize_image(arguments: dict) -> list[types.TextContent | types.
 
     if not image_path:
         return [types.TextContent(type="text", text="Missing image_path")]
-    if not width or not height:
-        return [types.TextContent(type="text", text="Missing width or height")]
+    if not _is_bounded_integer(width, 1, MAX_IMAGE_DIMENSION) or not _is_bounded_integer(
+        height, 1, MAX_IMAGE_DIMENSION
+    ):
+        return [types.TextContent(
+            type="text",
+            text=f"width and height must be integers between 1 and {MAX_IMAGE_DIMENSION}",
+        )]
 
     mode = arguments.get("mode", "fit")
     output_path = arguments.get("output_path")
 
     try:
-        img = _load_image(image_path)
         ext = _get_image_ext(image_path)
+        save_path = _resolve_output_path(
+            output_path,
+            "resize",
+            ext,
+            input_paths=[image_path],
+        )
+        img = _load_image(image_path)
 
         if mode == "fit":
             # Resize to fit within bounds, preserving aspect ratio
@@ -408,7 +493,6 @@ async def _tool_resize_image(arguments: dict) -> list[types.TextContent | types.
         if ext in ("jpg", "jpeg") and result_img.mode == "RGBA":
             result_img = result_img.convert("RGB")
 
-        save_path = _resolve_output_path(output_path, "resize", ext)
         result_img.save(str(save_path))
 
         # Encode for inline display
@@ -417,7 +501,6 @@ async def _tool_resize_image(arguments: dict) -> list[types.TextContent | types.
         if result_img.mode == "RGBA" and display_format == "JPEG":
             result_img = result_img.convert("RGB")
         result_img.save(buf, format=display_format)
-        img_b64 = base64.b64encode(buf.getvalue()).decode()
         mime = "image/jpeg" if display_format == "JPEG" else "image/png"
 
         return [
@@ -425,7 +508,7 @@ async def _tool_resize_image(arguments: dict) -> list[types.TextContent | types.
                 type="text",
                 text=f"Resized ({mode}): {result_img.width}x{result_img.height}. Saved: {save_path}",
             ),
-            types.ImageContent(type="image", data=img_b64, mimeType=mime),
+            _inline_image_content(buf.getvalue(), mime),
         ]
     except FileNotFoundError as e:
         return [types.TextContent(type="text", text=str(e))]
@@ -443,6 +526,8 @@ async def _tool_convert_format(arguments: dict) -> list[types.TextContent | type
     if not output_format:
         return [types.TextContent(type="text", text="Missing output_format")]
 
+    if not isinstance(output_format, str):
+        return [types.TextContent(type="text", text="output_format must be a string")]
     output_format = output_format.lower().strip(".")
     output_path = arguments.get("output_path")
 
@@ -463,6 +548,12 @@ async def _tool_convert_format(arguments: dict) -> list[types.TextContent | type
     pillow_format, ext, mime = format_map[output_format]
 
     try:
+        save_path = _resolve_output_path(
+            output_path,
+            "convert",
+            ext,
+            input_paths=[image_path],
+        )
         input_ext = Path(image_path).suffix.lower()
 
         # Handle SVG input specially
@@ -491,7 +582,6 @@ async def _tool_convert_format(arguments: dict) -> list[types.TextContent | type
         elif pillow_format == "JPEG" and img.mode != "RGB":
             img = img.convert("RGB")
 
-        save_path = _resolve_output_path(output_path, "convert", ext)
         save_kwargs: dict[str, Any] = {}
         if pillow_format == "JPEG":
             save_kwargs["quality"] = 95
@@ -502,14 +592,13 @@ async def _tool_convert_format(arguments: dict) -> list[types.TextContent | type
         # Encode for inline display
         buf = BytesIO()
         img.save(buf, format=pillow_format, **save_kwargs)
-        img_b64 = base64.b64encode(buf.getvalue()).decode()
 
         return [
             types.TextContent(
                 type="text",
                 text=f"Converted to {output_format.upper()}. Saved: {save_path}",
             ),
-            types.ImageContent(type="image", data=img_b64, mimeType=mime),
+            _inline_image_content(buf.getvalue(), mime),
         ]
     except FileNotFoundError as e:
         return [types.TextContent(type="text", text=str(e))]
@@ -520,17 +609,38 @@ async def _tool_convert_format(arguments: dict) -> list[types.TextContent | type
 async def _tool_create_collage(arguments: dict) -> list[types.TextContent | types.ImageContent]:
     """Arrange multiple images into a grid collage."""
     image_paths = arguments.get("image_paths")
-    if not image_paths or not isinstance(image_paths, list) or len(image_paths) == 0:
-        return [types.TextContent(type="text", text="Missing or empty image_paths list")]
+    if (
+        not isinstance(image_paths, list)
+        or not 1 <= len(image_paths) <= MAX_COLLAGE_IMAGES
+        or any(not isinstance(item, str) or not item for item in image_paths)
+    ):
+        return [types.TextContent(
+            type="text",
+            text=f"image_paths must contain between 1 and {MAX_COLLAGE_IMAGES} files",
+        )]
 
     columns = arguments.get("columns", 2)
     spacing = arguments.get("spacing", 10)
     output_path = arguments.get("output_path")
 
-    if columns < 1:
-        return [types.TextContent(type="text", text="columns must be at least 1")]
+    if not _is_bounded_integer(columns, 1, MAX_COLLAGE_COLUMNS):
+        return [types.TextContent(
+            type="text",
+            text=f"columns must be an integer between 1 and {MAX_COLLAGE_COLUMNS}",
+        )]
+    if not _is_bounded_integer(spacing, 0, MAX_COLLAGE_SPACING):
+        return [types.TextContent(
+            type="text",
+            text=f"spacing must be an integer between 0 and {MAX_COLLAGE_SPACING}",
+        )]
 
     try:
+        save_path = _resolve_output_path(
+            output_path,
+            "collage",
+            "png",
+            input_paths=image_paths,
+        )
         # Load all images
         images: list[Image.Image] = []
         for p in image_paths:
@@ -551,6 +661,15 @@ async def _tool_create_collage(arguments: dict) -> list[types.TextContent | type
         # Total canvas size
         canvas_width = columns * cell_width + (columns + 1) * spacing
         canvas_height = rows * cell_height + (rows + 1) * spacing
+        canvas_pixels = canvas_width * canvas_height
+        if canvas_pixels > MAX_COLLAGE_PIXELS:
+            return [types.TextContent(
+                type="text",
+                text=(
+                    f"Collage output too large: {canvas_width}x{canvas_height} "
+                    f"({canvas_pixels:,} pixels) exceeds the {MAX_COLLAGE_PIXELS:,}-pixel limit"
+                ),
+            )]
 
         # Create canvas with white background
         collage = Image.new("RGB", (canvas_width, canvas_height), (255, 255, 255))
@@ -576,20 +695,18 @@ async def _tool_create_collage(arguments: dict) -> list[types.TextContent | type
                     img_copy = img_copy.convert("RGB")
                 collage.paste(img_copy, (x_offset, y_offset))
 
-        save_path = _resolve_output_path(output_path, "collage", "png")
         collage.save(str(save_path), "PNG")
 
         # Encode for inline display
         buf = BytesIO()
         collage.save(buf, format="PNG")
-        img_b64 = base64.b64encode(buf.getvalue()).decode()
 
         return [
             types.TextContent(
                 type="text",
                 text=f"Collage created: {n} images in {rows}x{columns} grid ({canvas_width}x{canvas_height}px). Saved: {save_path}",
             ),
-            types.ImageContent(type="image", data=img_b64, mimeType="image/png"),
+            _inline_image_content(buf.getvalue(), "image/png"),
         ]
     except Exception as e:
         return [types.TextContent(type="text", text=f"Error creating collage: {e}")]
